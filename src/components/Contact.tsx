@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Phone, Mail, MapPin, Clock, Send, Loader2, ExternalLink } from "lucide-react";
+import { Phone, Mail, MapPin, Clock, Send, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -27,9 +27,9 @@ const contactSchema = z.object({
 
 type ContactFormData = z.infer<typeof contactSchema>;
 
-const MAPS_LOCATION_URL = "https://maps.app.goo.gl/Pru4jRSr1Ber7KLy6";
-// Exact Google Maps place identifier for Pronto Casa Real, Calea Moților 59C.
-const MAPS_EMBED_URL = "https://www.google.com/maps?output=embed&q=place_id%3AChIJV-MZ2NanTkcR8acdJaG006o";
+const MAPS_LOCATION_URL = "https://maps.app.goo.gl/iDYpky2YapomFewh8";
+// Exact Google Maps embed URL for Pronto Casa Real, Calea Moților 59C.
+const MAPS_EMBED_URL = "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d2800.2636349722875!2d23.567051176170725!3d46.074466092514186!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x474ea7d6d819e357%3A0xaad3b4a1251da7f1!2sPronto%20Casa%20Real!5e1!3m2!1sen!2sro!4v1796843553187!5m2!1sen!2sro";
 
 const contactInfo = [
   { icon: Phone, label: "Telefon", value: "0740 197 476", href: "tel:0740197476" },
@@ -160,7 +160,7 @@ const Contact = () => {
                     className="absolute inset-0 h-full w-full border-0"
                     allowFullScreen
                     loading="lazy"
-                    referrerPolicy="no-referrer-when-downgrade"
+                    referrerPolicy="strict-origin-when-cross-origin"
                   />
                 ) : (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-muted px-6 text-center">
@@ -174,18 +174,6 @@ const Contact = () => {
                     </div>
                   </div>
                 )}
-              </div>
-              <div className="flex items-center justify-between gap-3 border-t border-border bg-card px-4 py-3">
-                <p className="min-w-0 text-sm text-muted-foreground">Calea Moților 59C, Alba Iulia</p>
-                <a
-                  href={MAPS_LOCATION_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex flex-shrink-0 items-center gap-1.5 text-sm font-medium text-primary hover:underline"
-                >
-                  Deschide în Google Maps
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                </a>
               </div>
             </div>
           </div>
