@@ -14,8 +14,13 @@ import Footer from "@/components/Footer";
 import { SearchProvider } from "@/context/SearchContext";
 import { useInitialProperties, useAllProperties, usePrerenderedProperties, useTaxonomies } from "@/hooks/useProperties";
 import { PropertyGridSkeletons, PropertyRowSkeletons } from "@/components/PropertyCardSkeleton";
-import { matchesPropertyRouteFilters } from "@/data/propertyListingRoutes";
-import { useDebounce } from "@/hooks/useDebounce";
+import {
+  deduplicatePropertyIds,
+  matchesPropertyListingFilters,
+  normalizeLocationFilters,
+} from "@/lib/propertyTaxonomy";
+import { getPropertyLocationGroup } from "@/data/propertyLocationGroups";
+import { getPropertyListingPath } from "@/data/propertyListingRoutes";
 import { capturePrerenderQueryState, savePrerenderPropertySeed } from "@/ssg-hydration";
 
 type FilterTab = "toate" | "cumparare" | "inchiriere" | "vandute";
@@ -38,19 +43,28 @@ function toSlug(input: any): string {
     .replace(/[^a-z0-9-]/g, "");
 }
 
-function matchTab(p: Property, tab: FilterTab): boolean {
-  if (tab === "toate") return true;
-  const statuses = p.taxonomies?.property_status ?? [];
-  const statusSlugs = statuses.map((s: any) => {
-    const val = typeof s === 'string' ? s : (s?.name || "");
-    return val.toLowerCase();
+function parseFilterTab(value: string | null): FilterTab {
+  return value === "cumparare" || value === "inchiriere" || value === "vandute" || value === "toate"
+    ? value
+    : "toate";
+}
+
+function readUrlFilterState(searchParams: URLSearchParams, routeTip?: string, routeZone?: string) {
+  const location = normalizeLocationFilters({
+    zone: routeZone || searchParams.get("zone") || "",
+    zoneGroup: routeZone ? "" : searchParams.get("zoneGroup") || "",
   });
-  switch (tab) {
-    case "cumparare": return statusSlugs.some(s => s.includes("cumpar") || s.includes("vanzar") || s.includes("vânzar"));
-    case "inchiriere": return statusSlugs.some(s => s.includes("inchiri") || s.includes("închiri"));
-    case "vandute": return statusSlugs.some(s => s.includes("vandu") || s.includes("vându") || s.includes("vandut") || s.includes("vândut"));
-    default: return true;
-  }
+
+  return {
+    activeTab: parseFilterTab(searchParams.get("tab")),
+    searchQuery: searchParams.get("q") || "",
+    tip: routeTip || searchParams.get("tip") || "",
+    zone: location.zone,
+    zoneGroup: location.zoneGroup,
+    rooms: searchParams.get("rooms") || "",
+    area: searchParams.get("area") || "",
+    price: searchParams.get("price") || "",
+  };
 }
 
 const PropertyRow = ({ property, search, priority }: { property: Property; search: string; priority?: boolean }) => (
@@ -383,43 +397,83 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
 
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  // Guard: don't fire the sync-params navigate() on the very first render.
-  // Without this, the two competing useEffects (lines 406 + 418) race each other
-  // on mount and cause tip !== routeTip → immediate redirect to /proprietati.
-  const isMounted = useRef(false);
-  const [activeTab, setActiveTab] = useState<FilterTab>((searchParams.get("tab") as FilterTab) || "toate");
-  const [searchQuery, setSearchQuery] = useState(searchParams.get("q") || "");
-  const debouncedSearch = useDebounce(searchQuery, 300);
-  const [zone, setZone] = useState(routeZone || searchParams.get("zone") || "");
+  const searchParamsKey = searchParams.toString();
+  const urlFilterState = useMemo(
+    () => readUrlFilterState(searchParams, routeTip, routeZone),
+    [routeTip, routeZone, searchParamsKey],
+  );
+  const isApplyingUrlState = useRef(true);
+  const lastWrittenSearchParams = useRef<string | null>(null);
+  const [activeTab, setActiveTab] = useState<FilterTab>(urlFilterState.activeTab);
+  const [searchQuery, setSearchQuery] = useState(urlFilterState.searchQuery);
+  const [debouncedSearch, setDebouncedSearch] = useState(urlFilterState.searchQuery);
+  const [zone, setZone] = useState(urlFilterState.zone);
+  const [zoneGroup, setZoneGroup] = useState(urlFilterState.zoneGroup);
 
   // Aici setăm categoria luând în considerare și prop-ul primit din rută (ex. "case-de-vanzare")
-  const [tip, setTip] = useState(routeTip || searchParams.get("tip") || "");
-  const [rooms, setRooms] = useState(searchParams.get("rooms") || "");
-  const [area, setArea] = useState(searchParams.get("area") || "");
-  const [price, setPrice] = useState(searchParams.get("price") || "");
+  const [tip, setTip] = useState(urlFilterState.tip);
+  const [rooms, setRooms] = useState(urlFilterState.rooms);
+  const [area, setArea] = useState(urlFilterState.area);
+  const [price, setPrice] = useState(urlFilterState.price);
   const [sortBy, setSortBy] = useState<SortOption>("newest");
 
-  // Sync route props → local state when React Router navigates to a new fixed route.
-  // Dependency array intentionally excludes searchParams to avoid feedback loops.
-  const isFirstRouteSync = useRef(true);
   useEffect(() => {
-    if (isFirstRouteSync.current) {
-      isFirstRouteSync.current = false;
+    if (searchQuery === debouncedSearch) return;
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery, debouncedSearch]);
+
+  // Treat an incoming URL as the source of truth before serializing local state.
+  // Sync debouncedSearch immediately on URL transitions so stale queries cannot
+  // block URL updates or leak back into the new route.
+  useEffect(() => {
+    if (lastWrittenSearchParams.current === searchParamsKey) {
+      lastWrittenSearchParams.current = null;
       return;
     }
-    setTip(routeTip || "");
-    setZone(routeZone || "");
-  }, [routeTip, routeZone]);
 
-  // Sync global URL search params -> local search query
-  // This allows the Header's search bar to update the PropertiesPage seamlessly.
-  // We only update if urlQ differs from debouncedSearch to avoid overriding the user's active local typing.
+    isApplyingUrlState.current = true;
+    setActiveTab(urlFilterState.activeTab);
+    setSearchQuery(urlFilterState.searchQuery);
+    setDebouncedSearch(urlFilterState.searchQuery);
+    setTip(urlFilterState.tip);
+    setZone(urlFilterState.zone);
+    setZoneGroup(urlFilterState.zoneGroup);
+    setRooms(urlFilterState.rooms);
+    setArea(urlFilterState.area);
+    setPrice(urlFilterState.price);
+  }, [searchParamsKey, urlFilterState]);
+
+  // A specific city is more precise than a virtual group. Normalize manually
+  // constructed URLs so refreshes and copied links settle on that rule.
   useEffect(() => {
-    const urlQ = searchParams.get("q") || "";
-    if (urlQ !== debouncedSearch && urlQ !== searchQuery) {
-      setSearchQuery(urlQ);
+    const requestedGroup = searchParams.get("zoneGroup");
+    if (routeZone) {
+      if (!requestedGroup) return;
+      setSearchParams((previous) => {
+        const params = new URLSearchParams(previous);
+        params.delete("zoneGroup");
+        return params;
+      }, { replace: true });
+      return;
     }
-  }, [searchParams.get("q")]); // Explicitly depend only on the "q" parameter
+
+    const requestedZone = searchParams.get("zone");
+    const normalized = normalizeLocationFilters({ zone: requestedZone || "", zoneGroup: requestedGroup || "" });
+    if (
+      (!requestedGroup && !requestedZone)
+      || ((requestedZone || "") === normalized.zone && (requestedGroup || "") === normalized.zoneGroup)
+    ) return;
+
+    setSearchParams((previous) => {
+      const params = new URLSearchParams(previous);
+      if (normalized.zone) params.set("zone", normalized.zone);
+      else params.delete("zone");
+      if (normalized.zoneGroup) params.set("zoneGroup", normalized.zoneGroup);
+      else params.delete("zoneGroup");
+      return params;
+    }, { replace: true });
+  }, [routeZone, searchParams, setSearchParams]);
 
   const [viewMode, setViewMode] = useState<"grid" | "list">(() => {
     if (typeof window !== "undefined") {
@@ -437,8 +491,27 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
   const [visibleCount, setVisibleCount] = useState(ITEMS_PER_PAGE);
   const [isPending, startTransition] = useTransition();
 
-  const hasTaxonomyFilter = !!(zone || tip || activeTab !== "toate");
-  const hasActiveFilter = !!(zone || tip || rooms || area || price || debouncedSearch || activeTab !== "toate");
+  const hasTaxonomyFilter = !!(zone || zoneGroup || tip || activeTab !== "toate");
+  const hasActiveFilter = !!(zone || zoneGroup || tip || rooms || area || price || debouncedSearch || activeTab !== "toate");
+  const hasResettableFilter = !!(
+    activeTab !== "toate"
+    || (tip && tip !== routeTip)
+    || (zone && zone !== routeZone)
+    || zoneGroup
+    || rooms
+    || area
+    || price
+    || searchQuery
+    || debouncedSearch
+  );
+  const isFilterStateSyncedFromUrl = activeTab === urlFilterState.activeTab
+    && tip === urlFilterState.tip
+    && zone === urlFilterState.zone
+    && zoneGroup === urlFilterState.zoneGroup
+    && rooms === urlFilterState.rooms
+    && area === urlFilterState.area
+    && price === urlFilterState.price
+    && debouncedSearch === urlFilterState.searchQuery;
 
   const isWaitingForFullData = hasActiveFilter && !hasFullData && !isLoadingInitial && !isAllError && !isHydratedSsgRoute;
 
@@ -446,61 +519,129 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
     window.scrollTo(0, 0);
   }, []);
 
-  // Sync filter state → URL search params.
-  // Uses functional updater to only touch the specific params we own,
-  // preserving any other existing params (e.g. ?tip= from footer links).
+  // Serialize only user-driven state changes. URL-driven state is allowed to
+  // settle first, so valid direct URLs are never rewritten with defaults.
   useEffect(() => {
-    if (!isMounted.current) { isMounted.current = true; return; }
-    setSearchParams(prev => {
-      const params = new URLSearchParams(prev);
-      // activeTab
-      if (activeTab && activeTab !== "toate") params.set("tab", activeTab);
-      else params.delete("tab");
-      // zone (only write to URL if not coming from a fixed route)
-      if (zone && !routeZone) params.set("zone", zone);
-      else if (!routeZone) params.delete("zone");
-      // tip (same)
-      if (tip && !routeTip) params.set("tip", tip);
-      else if (!routeTip) params.delete("tip");
-      // other filters
-      if (rooms) params.set("rooms", rooms); else params.delete("rooms");
-      if (area) params.set("area", area); else params.delete("area");
-      if (price) params.set("price", price); else params.delete("price");
-      if (debouncedSearch) params.set("q", debouncedSearch); else params.delete("q");
-      return params;
-    }, { replace: true });
-  }, [activeTab, zone, tip, rooms, area, price, debouncedSearch, routeTip, routeZone, setSearchParams]);
+    if (isApplyingUrlState.current) {
+      if (isFilterStateSyncedFromUrl) isApplyingUrlState.current = false;
+      return;
+    }
 
-  // When user changes tip/zone on a fixed route, escape to /proprietati with query params.
-  // These handlers are passed to FilterSelects instead of raw setTip/setZone.
+    const params = new URLSearchParams(searchParams);
+    if (activeTab && activeTab !== "toate") params.set("tab", activeTab);
+    else params.delete("tab");
+    if (zone && !routeZone) params.set("zone", zone);
+    else if (!routeZone) params.delete("zone");
+    if (zoneGroup && !zone && !routeZone) params.set("zoneGroup", zoneGroup);
+    else params.delete("zoneGroup");
+    if (tip && !routeTip) params.set("tip", tip);
+    else if (!routeTip) params.delete("tip");
+    if (rooms) params.set("rooms", rooms); else params.delete("rooms");
+    if (area) params.set("area", area); else params.delete("area");
+    if (price) params.set("price", price); else params.delete("price");
+    if (debouncedSearch) params.set("q", debouncedSearch); else params.delete("q");
+
+    const nextSearchParamsKey = params.toString();
+    if (nextSearchParamsKey === searchParamsKey) return;
+    lastWrittenSearchParams.current = nextSearchParamsKey;
+    setSearchParams(params, { replace: true });
+  }, [
+    activeTab,
+    zone,
+    zoneGroup,
+    tip,
+    rooms,
+    area,
+    price,
+    debouncedSearch,
+    routeTip,
+    routeZone,
+    searchParams,
+    searchParamsKey,
+    setSearchParams,
+    isFilterStateSyncedFromUrl,
+  ]);
+
+  const handleSetActiveTab = useCallback((nextTab: FilterTab) => {
+    isApplyingUrlState.current = false;
+    startTransition(() => setActiveTab(nextTab));
+  }, []);
+
+  const handleSetSearchQuery = useCallback((nextQuery: string) => {
+    isApplyingUrlState.current = false;
+    setSearchQuery(nextQuery);
+  }, []);
+
+  const buildEscapedSearchParams = useCallback(() => {
+    const params = new URLSearchParams(searchParams);
+    if (activeTab && activeTab !== "toate") params.set("tab", activeTab);
+    else params.delete("tab");
+    if (rooms) params.set("rooms", rooms);
+    else params.delete("rooms");
+    if (area) params.set("area", area);
+    else params.delete("area");
+    if (price) params.set("price", price);
+    else params.delete("price");
+    if (debouncedSearch) params.set("q", debouncedSearch);
+    else params.delete("q");
+    return params;
+  }, [searchParams, activeTab, rooms, area, price, debouncedSearch]);
+
+  // When user changes tip/zone on a fixed SEO route, move to the matching route
+  // (or /proprietati when no dedicated route exists) while preserving compatible filters.
   const handleSetTip = useCallback((newCat: string) => {
+    isApplyingUrlState.current = false;
     if (routeTip && newCat !== routeTip) {
-      const params = new URLSearchParams();
-      if (activeTab && activeTab !== "toate") params.set("tab", activeTab);
-      if (zone) params.set("zone", zone);
-      if (newCat) params.set("tip", newCat);
-      navigate(`/proprietati?${params.toString()}`, { replace: true });
+      const params = buildEscapedSearchParams();
+      if (zone) {
+        params.set("zone", zone);
+        params.delete("zoneGroup");
+      } else if (zoneGroup) {
+        params.set("zoneGroup", zoneGroup);
+        params.delete("zone");
+      } else {
+        params.delete("zone");
+        params.delete("zoneGroup");
+      }
+
+      const destinationPath = getPropertyListingPath(newCat || undefined);
+      if (newCat && destinationPath === "/proprietati") params.set("tip", newCat);
+      else params.delete("tip");
+
+      lastWrittenSearchParams.current = null;
+      const qs = params.toString();
+      navigate(qs ? `${destinationPath}?${qs}` : destinationPath, { replace: true });
     } else {
       setTip(newCat);
     }
-  }, [routeTip, activeTab, zone, navigate]);
+  }, [routeTip, buildEscapedSearchParams, zone, zoneGroup, navigate]);
 
   const handleSetZone = useCallback((newZone: string) => {
+    isApplyingUrlState.current = false;
     if (routeZone && newZone !== routeZone) {
-      const params = new URLSearchParams();
-      if (activeTab && activeTab !== "toate") params.set("tab", activeTab);
-      if (tip) params.set("tip", tip);
+      const params = buildEscapedSearchParams();
+      params.delete("zoneGroup");
       if (newZone) params.set("zone", newZone);
-      navigate(`/proprietati?${params.toString()}`, { replace: true });
+      else params.delete("zone");
+
+      const destinationPath = getPropertyListingPath(tip || undefined);
+      if (tip && destinationPath === "/proprietati") params.set("tip", tip);
+      else params.delete("tip");
+
+      lastWrittenSearchParams.current = null;
+      const qs = params.toString();
+      navigate(qs ? `${destinationPath}?${qs}` : destinationPath, { replace: true });
     } else {
       setZone(newZone);
+      setZoneGroup("");
     }
-  }, [routeZone, activeTab, tip, navigate]);
+  }, [routeZone, buildEscapedSearchParams, tip, navigate]);
 
   const currentSearch = useMemo(() => {
     const params = new URLSearchParams();
     if (activeTab && activeTab !== "toate") params.set("tab", activeTab);
     if (zone) params.set("zone", zone);
+    else if (zoneGroup) params.set("zoneGroup", zoneGroup);
     if (tip && !routeTip) params.set("tip", tip);
     if (rooms) params.set("rooms", rooms);
     if (area) params.set("area", area);
@@ -508,13 +649,16 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
     if (debouncedSearch) params.set("q", debouncedSearch);
     const qs = params.toString();
     return qs ? `?${qs}` : "";
-  }, [activeTab, zone, tip, rooms, area, price, debouncedSearch, routeTip]);
+  }, [activeTab, zone, zoneGroup, tip, rooms, area, price, debouncedSearch, routeTip]);
 
   const resetAllFilters = () => {
+    isApplyingUrlState.current = false;
     startTransition(() => {
       setActiveTab("toate");
       setSearchQuery("");
-      setZone("");
+      setDebouncedSearch("");
+      if (!routeZone) setZone("");
+      setZoneGroup("");
       if (!routeTip) setTip(""); // Resetează categoria doar dacă nu e din rută fixă
       setRooms("");
       setArea("");
@@ -525,7 +669,7 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
 
   useEffect(() => {
     setVisibleCount(ITEMS_PER_PAGE);
-  }, [activeTab, zone, tip, rooms, area, price, debouncedSearch, sortBy]);
+  }, [activeTab, zone, zoneGroup, tip, rooms, area, price, debouncedSearch, sortBy]);
 
   const tabs: { id: FilterTab; label: string }[] = [
     { id: "toate", label: "TOATE" },
@@ -555,17 +699,8 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
         .filter((term) => term.trim() !== "" && !stopWords.includes(term))
       : [];
 
-    const result = sourceData.filter((p) => {
-      if (!matchTab(p, activeTab)) return false;
-      if (!matchesPropertyRouteFilters(p, { tip, zone })) return false;
-
-      if (rooms) {
-        if (rooms === "4+") {
-          if (Number(p.beds) < 4) return false;
-        } else {
-          if (Number(p.beds) !== Number(rooms)) return false;
-        }
-      }
+    const result = deduplicatePropertyIds(sourceData.filter((p) => {
+      if (!matchesPropertyListingFilters(p, { tab: activeTab, tip, zone, zoneGroup, rooms })) return false;
 
       if (area) {
         const a = p.area;
@@ -597,7 +732,7 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
         const cleanPrice = p.price ? p.price.toString().replace(/\D/g, '') : '';
 
         const rawText = [
-          p.title, p.location, p.propertyType,
+          p.title, p.zone, p.propertyType,
           p.beds ? `${p.beds} camere camera` : "",
           p.baths ? `${p.baths} bai baie` : "",
           p.area ? `${p.area} mp m2 metri` : "",
@@ -618,7 +753,7 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
       }
 
       return true;
-    });
+    }));
 
     switch (sortBy) {
       case "price-high": result.sort((a, b) => b.priceValue - a.priceValue); break;
@@ -628,7 +763,7 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
     }
 
     return result;
-  }, [activeTab, zone, tip, rooms, area, price, debouncedSearch, sortBy, allPropertiesFull, prerenderedProperties, initialProperties, isHydratedSsgRoute]);
+  }, [activeTab, zone, zoneGroup, tip, rooms, area, price, debouncedSearch, sortBy, allPropertiesFull, prerenderedProperties, initialProperties, isHydratedSsgRoute]);
 
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 18;
@@ -656,6 +791,19 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
     return "Anunțuri Imobiliare";
   };
 
+  const getLocationLabel = () => {
+    if (zone) {
+      const foundZone = zones.find(z => z.value === zone);
+      if (foundZone) return foundZone.label;
+      const fallback = zone.replace(/-/g, " ");
+      return fallback.charAt(0).toUpperCase() + fallback.slice(1);
+    }
+    if (zoneGroup) {
+      return getPropertyLocationGroup(zoneGroup)?.label || "Alba Iulia";
+    }
+    return "Alba Iulia";
+  };
+
   // SEO: Funcție pentru a da Titlul Corect în funcție de filtrele active (pentru Google)
   const getPageTitle = () => {
     let catLabel = "Anunțuri Imobiliare";
@@ -670,6 +818,8 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
       const foundZone = zones.find(z => z.value === zone);
       zoneLabel = foundZone ? foundZone.label : zone;
       zoneLabel = zoneLabel.charAt(0).toUpperCase() + zoneLabel.slice(1).replace(/-/g, ' ');
+    } else if (zoneGroup) {
+      zoneLabel = getPropertyLocationGroup(zoneGroup)?.label || zoneGroup;
     } else if (tip) {
       zoneLabel = "Alba Iulia";
     }
@@ -679,7 +829,7 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
     else if (activeTab === "inchiriere") actionLabel = "de închiriat";
     else if (activeTab === "vandute") actionLabel = "vândute";
 
-    if (!tip && !zone && activeTab === "toate") {
+    if (!tip && !zone && !zoneGroup && activeTab === "toate") {
       return "Anunțuri Imobiliare de vânzare și închiriere Alba Iulia și împrejurimi | Casa Pronto";
     }
 
@@ -707,9 +857,11 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
       const foundZone = zones.find(z => z.value === zone);
       zoneLabel = foundZone ? foundZone.label : zone.replace(/-/g, ' ');
       zoneLabel = zoneLabel.charAt(0).toUpperCase() + zoneLabel.slice(1);
+    } else if (zoneGroup) {
+      zoneLabel = getPropertyLocationGroup(zoneGroup)?.label || zoneGroup;
     }
 
-    if (!tip && !zone && activeTab === "toate") {
+    if (!tip && !zone && !zoneGroup && activeTab === "toate") {
       return "Vezi cele mai noi oferte de proprietăți imobiliare din Alba Iulia. Găsește-ți casa de vis cu Casa Pronto!";
     }
 
@@ -722,7 +874,7 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
   );
   const hasMoreLocal = visibleCount < filteredProperties.length;
 
-  const filterSelectsProps = { tip, setTip: handleSetTip, propertyTypes, zone, setZone: handleSetZone, zones, searchQuery, setSearchQuery };
+  const filterSelectsProps = { tip, setTip: handleSetTip, propertyTypes, zone, setZone: handleSetZone, zones, searchQuery, setSearchQuery: handleSetSearchQuery };
 
   const activeTerm = useMemo(() => {
     if (routeZone) return zones.find(z => z.value === routeZone)?.termData;
@@ -730,14 +882,14 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
     return undefined;
   }, [routeZone, routeTip, zones, propertyTypes]);
 
-  const isFiltering = activeTab !== "toate" || (tip && tip !== routeTip) || (zone && zone !== routeZone);
+  const isFiltering = activeTab !== "toate" || (tip && tip !== routeTip) || (zone && zone !== routeZone) || !!zoneGroup;
 
   const seoTitle = (!isFiltering && activeTerm?.seo?.title) ? activeTerm.seo.title : getPageTitle();
   const seoDesc = (!isFiltering && activeTerm?.seo?.description) ? activeTerm.seo.description : getPageDescription();
   const getCanonicalUrl = () => {
     let base = activeTerm?.seo?.canonical_url || `https://casapronto.ro/${routeTip ? `${routeTip}${routeZone ? `-${routeZone}` : ''}` : 'proprietati'}`;
     if (!routeTip && !routeZone) {
-      const whitelist = ['tip', 'zone', 'tab', 'rooms', 'area', 'price', 'q'];
+      const whitelist = ['tip', 'zone', 'zoneGroup', 'tab', 'rooms', 'area', 'price', 'q'];
       const params = new URLSearchParams();
       whitelist.forEach(key => {
         const val = searchParams.get(key);
@@ -778,7 +930,7 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
         {/* Page Header */}
         <div className="bg-muted/50 pt-36 pb-8 border-b border-border">
           <div className="container mx-auto px-4">
-            <h1 className="font-serif text-3xl md:text-4xl font-bold">{getTipLabel()} Alba Iulia</h1>
+            <h1 className="font-serif text-3xl md:text-4xl font-bold">{getTipLabel()} {getLocationLabel()}</h1>
             <nav className="flex items-center gap-2 mt-3 text-sm text-muted-foreground mb-6">
               <Link to="/" className="hover:text-primary transition-colors">Casa Pronto</Link>
               <ChevronRight className="h-3.5 w-3.5" />
@@ -808,7 +960,7 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
                 {tabs.map((tab) => (
                   <button
                     key={tab.id}
-                    onClick={() => startTransition(() => setActiveTab(tab.id))}
+                    onClick={() => handleSetActiveTab(tab.id)}
                     disabled={isPending}
                     className={cn(
                       "flex-shrink-0 whitespace-nowrap px-5 py-2.5 text-sm font-medium tracking-wider rounded-lg transition-all duration-200 font-serif min-h-[44px]",
@@ -886,6 +1038,16 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
                       <Search className="h-4 w-4" />
                       CAUTĂ ANUNȚURI
                     </Button>
+                    {hasResettableFilter && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="w-full"
+                        onClick={resetAllFilters}
+                      >
+                        Resetează filtrele
+                      </Button>
+                    )}
                   </div>
                 </div>
                 <div className="bg-card rounded-xl p-6 shadow-[var(--card-shadow)] border border-border">
@@ -909,7 +1071,7 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
               </aside>
 
               {/* Property List */}
-              <div className="flex-1 relative">
+              <div className="flex-1">
                 <p className="text-sm text-muted-foreground mb-6 flex items-center gap-1.5 flex-wrap">
                   {isLoadingInitial ? (
                     "Se încarcă..."
@@ -946,15 +1108,19 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
                   </div>
                 )}
 
-                {/* Eager User Loading Overlay */}
-                {isWaitingForFullData && (
-                  <div className="absolute inset-0 z-20 bg-background/80 backdrop-blur-sm rounded-xl flex flex-col items-center justify-center gap-4 min-h-[400px]">
-                    <Loader2 className="h-10 w-10 text-primary animate-spin" />
-                    <p className="text-lg font-serif font-medium text-foreground">Căutăm prin toate ofertele...</p>
-                  </div>
-                )}
+                <div className="relative lg:min-h-[420px]">
+                  {/* Eager User Loading State: in-flow card on mobile, scoped results overlay on desktop */}
+                  {isWaitingForFullData && (
+                    <div
+                      data-testid="full-catalog-loading"
+                      className="mb-6 rounded-xl border border-border bg-muted/30 px-4 py-8 flex flex-col items-center justify-center gap-3 text-center lg:mb-0 lg:border-0 lg:absolute lg:inset-0 lg:z-20 lg:bg-background/80 lg:backdrop-blur-sm lg:min-h-[400px] lg:gap-4"
+                    >
+                      <Loader2 className="h-8 w-8 lg:h-10 lg:w-10 text-primary animate-spin" />
+                      <p className="text-base lg:text-lg font-medium text-foreground">Căutăm prin toate ofertele...</p>
+                    </div>
+                  )}
 
-                {isLoadingInitial ? (
+                  {isLoadingInitial ? (
                   viewMode === "list" ? (
                     <div className="flex flex-col gap-6">
                       <PropertyRowSkeletons count={4} />
@@ -1029,11 +1195,14 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
                 ) : (
                   <div className="text-center py-20 bg-muted/30 rounded-xl">
                     <p className="text-muted-foreground text-lg">Nu s-au găsit proprietăți cu filtrele selectate.</p>
-                    <Button variant="outline" className="mt-4" onClick={resetAllFilters}>
-                      Resetează Filtrele
-                    </Button>
+                    {hasResettableFilter && (
+                      <Button variant="outline" className="mt-4 lg:hidden" onClick={resetAllFilters}>
+                        Resetează Filtrele
+                      </Button>
+                    )}
                   </div>
                 )}
+                </div>
               </div>
             </div>
 

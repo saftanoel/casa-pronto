@@ -1,4 +1,9 @@
-import { matchesTaxonomy, type TaxonomyMatchSource } from "@/lib/propertyTaxonomy";
+import {
+  matchesListingTaxonomyFilters,
+  normalizeLocationFilters,
+  type PropertyListingFilters,
+  type TaxonomyMatchSource,
+} from "@/lib/propertyTaxonomy";
 
 export interface PropertyListingRoute {
   path: string;
@@ -57,6 +62,30 @@ export function matchesPropertyRouteFilters(
   property: TaxonomyMatchSource,
   route: Pick<PropertyListingRoute, "tip" | "zone">,
 ): boolean {
-  return (!route.tip || matchesTaxonomy(property, "property_type", route.tip))
-    && (!route.zone || matchesTaxonomy(property, "property_city", route.zone));
+  return matchesListingTaxonomyFilters(property, route);
+}
+
+/** Reuse a category's existing SEO route whenever it exists. */
+export function getPropertyListingPath(tip?: string): string {
+  return PROPERTY_LISTING_ROUTES.find((route) => route.tip === tip && !route.zone)?.path || "/proprietati";
+}
+
+/**
+ * Build dynamic listing URLs for the header menus. A specific zone deliberately
+ * clears zoneGroup, and URLSearchParams encodes values such as rooms=4+ safely.
+ */
+export function buildPropertyListingUrl(filters: PropertyListingFilters): string {
+  const { zone, zoneGroup } = normalizeLocationFilters(filters);
+  const path = getPropertyListingPath(filters.tip);
+  const pathContainsTip = path !== "/proprietati";
+  const params = new URLSearchParams();
+
+  if (filters.tab && filters.tab !== "toate") params.set("tab", filters.tab);
+  if (filters.tip && !pathContainsTip) params.set("tip", filters.tip);
+  if (zone) params.set("zone", zone);
+  else if (zoneGroup) params.set("zoneGroup", zoneGroup);
+  if (filters.rooms) params.set("rooms", filters.rooms);
+
+  const query = params.toString();
+  return query ? `${path}?${query}` : path;
 }
