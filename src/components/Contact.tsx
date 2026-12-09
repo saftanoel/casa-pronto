@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from "react";
-import { Phone, Mail, MapPin, Clock, Send, Loader2 } from "lucide-react";
+import { useState } from "react";
+import { Phone, Mail, MapPin, Clock, Send, Loader2, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -27,38 +27,21 @@ const contactSchema = z.object({
 
 type ContactFormData = z.infer<typeof contactSchema>;
 
+const MAPS_LOCATION_URL = "https://maps.app.goo.gl/Pru4jRSr1Ber7KLy6";
+// Short Plus Code copied from the exact Google Maps location shared for the office.
+// The encoded plus sign (%2B) is important in a URL query parameter.
+const MAPS_EMBED_URL = "https://www.google.com/maps?output=embed&q=3HF9%2BQV%2C%20Alba%20Iulia&z=17";
+
 const contactInfo = [
   { icon: Phone, label: "Telefon", value: "0740 197 476", href: "tel:0740197476" },
   { icon: Mail, label: "Email", value: "casa_pronto@yahoo.com", href: "mailto:casa_pronto@yahoo.com" },
-  { icon: MapPin, label: "Adresă", value: "Alba Iulia, România", href: "#" },
+  { icon: MapPin, label: "Adresă", value: "Calea Moților 59C, Alba Iulia", href: MAPS_LOCATION_URL, external: true },
   { icon: Clock, label: "Program", value: "Luni - Vineri: 9:00 - 18:00", href: "#" },
 ];
 
 const Contact = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
-  
-  // Senzorul pentru hartă
-  const mapRef = useRef<HTMLDivElement>(null);
-  const [isMapVisible, setIsMapVisible] = useState(false);
-
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        // Când containerul intră în zona vizuală (cu 200px înainte)
-        if (entries[0].isIntersecting) {
-          setIsMapVisible(true);
-          observer.disconnect(); // Oprim senzorul după ce harta s-a încărcat o dată
-        }
-      },
-      { rootMargin: "200px" } // Declanșează cu 200px înainte ca utilizatorul să ajungă la ea
-    );
-
-    if (mapRef.current) {
-      observer.observe(mapRef.current);
-    }
-
-    return () => observer.disconnect();
-  }, []);
+  const [isMapLoaded, setIsMapLoaded] = useState(false);
 
   const {
     register,
@@ -130,33 +113,66 @@ const Contact = () => {
                   </>
                 );
                 return item.href && item.href !== "#" ? (
-                  <a key={item.label} href={item.href} className={classes}>{content}</a>
+                  <a
+                    key={item.label}
+                    href={item.href}
+                    target={item.external ? "_blank" : undefined}
+                    rel={item.external ? "noopener noreferrer" : undefined}
+                    className={classes}
+                  >
+                    {content}
+                  </a>
                 ) : (
                   <div key={item.label} className={classes}>{content}</div>
                 );
               })}
             </div>
 
-            {/* Smart Scroll-Loaded Map */}
-            <div ref={mapRef} className="mt-8 rounded-xl overflow-hidden border border-border h-64 bg-muted relative">
-              {!isMapVisible ? (
-                // Un loader finuț care stă aici doar o fracțiune de secundă
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <Loader2 className="h-6 w-6 animate-spin text-muted-foreground/50" />
-                </div>
-              ) : (
-                // Harta se încarcă DOAR când userul a dat scroll până aici
-                <iframe
-                  src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d2780.8930777176466!2d23.57500161563242!3d46.07172087911364!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x474ea82012bd22bd%3A0xc3d1566418b5ef0c!2sCasa%20Pronto!5e0!3m2!1sen!2sro!4v1689670000000!5m2!1sen!2sro" // TODO: Pune link-ul tău corect aici!
-                  width="100%"
-                  height="100%"
-                  style={{ border: 0 }}
-                  allowFullScreen 
-                  loading="lazy"
-                  referrerPolicy="no-referrer-when-downgrade"
-                  title="Casa Pronto - Locație pe Google Maps"
-                />
-              )}
+            {/* Lightweight map placeholder; Google Maps is loaded only after an explicit click. */}
+            <div className="mt-8 overflow-hidden rounded-xl border border-border">
+              <div className="relative h-64 bg-muted">
+                {isMapLoaded ? (
+                  <iframe
+                    src={MAPS_EMBED_URL}
+                    title="Harta interactivă Casa Pronto - Calea Moților 59C, Alba Iulia"
+                    className="absolute inset-0 h-full w-full border-0"
+                    allowFullScreen
+                    loading="lazy"
+                    referrerPolicy="no-referrer-when-downgrade"
+                  />
+                ) : (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-muted px-6 text-center">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
+                      <MapPin className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <p className="font-semibold text-foreground">Pronto Casa Real</p>
+                      <p className="text-sm text-muted-foreground">Calea Moților 59C, 510134 Alba Iulia</p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="gap-2"
+                      onClick={() => setIsMapLoaded(true)}
+                    >
+                      <MapPin className="h-4 w-4" aria-hidden="true" />
+                      Încarcă harta interactivă
+                    </Button>
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-3 border-t border-border bg-card px-4 py-3">
+                <p className="min-w-0 text-sm text-muted-foreground">Calea Moților 59C, Alba Iulia</p>
+                <a
+                  href={MAPS_LOCATION_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex flex-shrink-0 items-center gap-1.5 text-sm font-medium text-primary hover:underline"
+                >
+                  Deschide în Google Maps
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              </div>
             </div>
           </div>
 
