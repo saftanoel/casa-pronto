@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Phone, Mail, MapPin, Clock, Send, Loader2, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,9 +28,8 @@ const contactSchema = z.object({
 type ContactFormData = z.infer<typeof contactSchema>;
 
 const MAPS_LOCATION_URL = "https://maps.app.goo.gl/Pru4jRSr1Ber7KLy6";
-// Short Plus Code copied from the exact Google Maps location shared for the office.
-// The encoded plus sign (%2B) is important in a URL query parameter.
-const MAPS_EMBED_URL = "https://www.google.com/maps?output=embed&q=3HF9%2BQV%2C%20Alba%20Iulia&z=17";
+// Exact Google Maps place identifier for Pronto Casa Real, Calea Moților 59C.
+const MAPS_EMBED_URL = "https://www.google.com/maps?output=embed&q=place_id%3AChIJV-MZ2NanTkcR8acdJaG006o";
 
 const contactInfo = [
   { icon: Phone, label: "Telefon", value: "0740 197 476", href: "tel:0740197476" },
@@ -41,7 +40,30 @@ const contactInfo = [
 
 const Contact = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isMapLoaded, setIsMapLoaded] = useState(false);
+  const mapRef = useRef<HTMLDivElement>(null);
+  const [isMapVisible, setIsMapVisible] = useState(false);
+
+  useEffect(() => {
+    const mapElement = mapRef.current;
+    if (!mapElement || typeof IntersectionObserver === "undefined") {
+      // Older browsers get the lazy iframe directly; loading="lazy" still defers network work.
+      setIsMapVisible(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setIsMapVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px" }
+    );
+
+    observer.observe(mapElement);
+    return () => observer.disconnect();
+  }, []);
 
   const {
     register,
@@ -128,10 +150,10 @@ const Contact = () => {
               })}
             </div>
 
-            {/* Lightweight map placeholder; Google Maps is loaded only after an explicit click. */}
-            <div className="mt-8 overflow-hidden rounded-xl border border-border">
+            {/* Lightweight map placeholder; Google Maps loads near the viewport. */}
+            <div ref={mapRef} className="mt-8 overflow-hidden rounded-xl border border-border">
               <div className="relative h-64 bg-muted">
-                {isMapLoaded ? (
+                {isMapVisible ? (
                   <iframe
                     src={MAPS_EMBED_URL}
                     title="Harta interactivă Casa Pronto - Calea Moților 59C, Alba Iulia"
@@ -148,16 +170,8 @@ const Contact = () => {
                     <div>
                       <p className="font-semibold text-foreground">Pronto Casa Real</p>
                       <p className="text-sm text-muted-foreground">Calea Moților 59C, 510134 Alba Iulia</p>
+                      <p className="mt-1 text-xs text-muted-foreground">Harta interactivă se încarcă la apropierea de această secțiune.</p>
                     </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="gap-2"
-                      onClick={() => setIsMapLoaded(true)}
-                    >
-                      <MapPin className="h-4 w-4" aria-hidden="true" />
-                      Încarcă harta interactivă
-                    </Button>
                   </div>
                 )}
               </div>
