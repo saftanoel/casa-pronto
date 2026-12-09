@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { PROPERTY_LOCATION_GROUPS } from "@/data/propertyLocationGroups";
+import {
+  getPropertyLocationGroup,
+  isPropertyLocationGroup,
+  PROPERTY_LOCATION_GROUPS,
+} from "@/data/propertyLocationGroups";
 import {
   deduplicatePropertyIds,
   matchesListingTaxonomyFilters,
   matchesPropertyListingFilters,
   matchesRoomCount,
+  normalizeLocationFilters,
 } from "@/lib/propertyTaxonomy";
 
 const apartmentForSale = {
@@ -69,4 +74,34 @@ describe("approved property location groups", () => {
     expect(matchesRoomCount({ beds: 4 }, "4+")).toBe(true);
     expect(matchesRoomCount({ beds: 32 }, "4+")).toBe(true);
   });
+
+  it.each(["constructor", "toString", "__proto__", "unknown-group"])(
+    "rejects invalid or inherited location group keys safely: %s",
+    (invalidGroup) => {
+      expect(isPropertyLocationGroup(invalidGroup)).toBe(false);
+      expect(getPropertyLocationGroup(invalidGroup)).toBeUndefined();
+      expect(normalizeLocationFilters({ zone: "", zoneGroup: invalidGroup })).toEqual({
+        zone: "",
+        zoneGroup: "",
+      });
+      expect(() => matchesListingTaxonomyFilters(apartmentForSale, { zoneGroup: invalidGroup })).not.toThrow();
+      expect(matchesListingTaxonomyFilters(apartmentForSale, { zoneGroup: invalidGroup })).toBe(true);
+      expect(() =>
+        matchesPropertyListingFilters(apartmentForSale, {
+          tab: "cumparare",
+          tip: "apartamente",
+          zoneGroup: invalidGroup,
+          rooms: "2",
+        }),
+      ).not.toThrow();
+      expect(
+        matchesPropertyListingFilters(apartmentForSale, {
+          tab: "cumparare",
+          tip: "apartamente",
+          zoneGroup: invalidGroup,
+          rooms: "2",
+        }),
+      ).toBe(true);
+    },
+  );
 });

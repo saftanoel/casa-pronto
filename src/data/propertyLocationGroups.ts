@@ -48,7 +48,7 @@ export type PropertyLocationGroup = keyof typeof PROPERTY_LOCATION_GROUPS;
 export const UNCLASSIFIED_LOCATION_SLUGS = ["vint", "valisoara"] as const;
 
 export function isPropertyLocationGroup(value: string | null | undefined): value is PropertyLocationGroup {
-  return !!value && value in PROPERTY_LOCATION_GROUPS;
+  return !!value && Object.prototype.hasOwnProperty.call(PROPERTY_LOCATION_GROUPS, value);
 }
 
 export function getPropertyLocationGroup(value: string | null | undefined) {

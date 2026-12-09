@@ -791,6 +791,19 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
     return "Anunțuri Imobiliare";
   };
 
+  const getLocationLabel = () => {
+    if (zone) {
+      const foundZone = zones.find(z => z.value === zone);
+      if (foundZone) return foundZone.label;
+      const fallback = zone.replace(/-/g, " ");
+      return fallback.charAt(0).toUpperCase() + fallback.slice(1);
+    }
+    if (zoneGroup) {
+      return getPropertyLocationGroup(zoneGroup)?.label || "Alba Iulia";
+    }
+    return "Alba Iulia";
+  };
+
   // SEO: Funcție pentru a da Titlul Corect în funcție de filtrele active (pentru Google)
   const getPageTitle = () => {
     let catLabel = "Anunțuri Imobiliare";
@@ -917,7 +930,7 @@ const PropertiesPage = ({ tip: routeTip, zone: routeZone }: { tip?: string; zone
         {/* Page Header */}
         <div className="bg-muted/50 pt-36 pb-8 border-b border-border">
           <div className="container mx-auto px-4">
-            <h1 className="font-serif text-3xl md:text-4xl font-bold">{getTipLabel()} Alba Iulia</h1>
+            <h1 className="font-serif text-3xl md:text-4xl font-bold">{getTipLabel()} {getLocationLabel()}</h1>
             <nav className="flex items-center gap-2 mt-3 text-sm text-muted-foreground mb-6">
               <Link to="/" className="hover:text-primary transition-colors">Casa Pronto</Link>
               <ChevronRight className="h-3.5 w-3.5" />

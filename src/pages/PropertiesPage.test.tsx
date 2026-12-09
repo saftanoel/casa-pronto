@@ -827,4 +827,60 @@ describe("PropertiesPage full-catalog failure", () => {
     expect(loadingBlock.parentElement?.className).toContain("lg:min-h-[420px]");
     expect(screen.getByText("Apartament Alba Micesti 1")).toBeInTheDocument();
   });
+
+  it("renders a location-aware H1 for Împrejurimi, individual localities, and default Alba Iulia", () => {
+    vi.mocked(useTaxonomies).mockReturnValue({
+      data: {
+        property_city: [
+          { slug: "cugir", name: "Cugir" },
+          { slug: "oarda-de-sus", name: "Oarda de Sus" },
+        ],
+        property_type: [
+          { slug: "case", name: "Case" },
+          { slug: "apartamente", name: "Apartamente" },
+        ],
+        property_status: [],
+      },
+    } as ReturnType<typeof useTaxonomies>);
+
+    const imprejurimiRender = render(
+      <HelmetProvider>
+        <MemoryRouter initialEntries={["/case?tab=cumparare&zoneGroup=imprejurimi"]}>
+          <PropertiesPage tip="case" />
+        </MemoryRouter>
+      </HelmetProvider>,
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Case Împrejurimi");
+    imprejurimiRender.unmount();
+
+    const localityRender = render(
+      <HelmetProvider>
+        <MemoryRouter initialEntries={["/case?tab=cumparare&zone=cugir"]}>
+          <PropertiesPage tip="case" />
+        </MemoryRouter>
+      </HelmetProvider>,
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Case Cugir");
+    localityRender.unmount();
+
+    const albaGroupRender = render(
+      <HelmetProvider>
+        <MemoryRouter initialEntries={["/apartamente?tab=cumparare&zoneGroup=alba-iulia"]}>
+          <PropertiesPage tip="apartamente" />
+        </MemoryRouter>
+      </HelmetProvider>,
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Apartamente Alba Iulia");
+    albaGroupRender.unmount();
+
+    const defaultRender = render(
+      <HelmetProvider>
+        <MemoryRouter initialEntries={["/proprietati"]}>
+          <PropertiesPage />
+        </MemoryRouter>
+      </HelmetProvider>,
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Anunțuri Imobiliare Alba Iulia");
+    defaultRender.unmount();
+  });
 });
